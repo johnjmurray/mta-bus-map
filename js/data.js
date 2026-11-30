@@ -18,7 +18,81 @@ function projectStatePlaneToLngLat(x, y) {
   return projectCoordinates(STATE_PLANE_CRS, 'EPSG:4326', [x, y]);
 }
 
-export function requestUrl(base, fields, where) {
+function routeCoordinates(record) {
+  let geometry = record.geometry;
+  if (typeof geometry === 'string') {
+    try { geometry = JSON.parse(geometry); } catch { geometry = null; }
+  }
+  if (geometry?.coordinates) return geometry.coordinates;
+  let vertices = record.vertices;
+  if (typeof vertices === 'string') {
+    try { vertices = JSON.parse(vertices); } catch {
+      const pairs = [...vertices.matchAll(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)]
+        .map((match) => [Number(match[1]), Number(match[2])]);
+      vertices = pairs.length > 1 ? pairs : null;
+    }
+  }
+  return vertices?.coordinates || vertices;
+}
+
+function normalizeRouteLines(coordinates) {
+  if (!Array.isArray(coordinates) || !coordinates.length) return [];
+  const isPosition = (value) => Array.isArray(value) && value.length >= 2 &&
+    Number.isFinite(Number(value[0])) && Number.isFinite(Number(value[1]));
+  let lines;
+  if (isPosition(coordinates[0])) lines = [coordinates];
+  else if (Array.isArray(coordinates[0]) && isPosition(coordinates[0][0])) lines = coordinates;
+  else if (Array.isArray(coordinates[0]?.[0]) && isPosition(coordinates[0][0][0])) lines = coordinates.flat();
+  else return [];
+  return lines
+    .map((line) => line.filter(isPosition).map(([longitude, latitude]) => [Number(longitude), Number(latitude)]))
+    .filter((line) => line.length > 1);
+}
+
+// Route offsets use the same local State Plane coordinate system as the sign placement,
+// whose units are US survey feet.
+function offsetRouteLine(line, offsetFeet) {
+  const projected = line.map(([longitude, latitude]) => projectLngLatToStatePlane(longitude, latitude));
+  return projected.map(([x, y], index) => {
+    let previous = index - 1;
+    while (previous >= 0 && projected[previous][0] === x && projected[previous][1] === y) previous -= 1;
+    let next = index + 1;
+    while (next < projected.length && projected[next][0] === x && projected[next][1] === y) next += 1;
+    if (previous < 0 && next >= projected.length) return line[index];
+
+    const before = projected[Math.max(0, previous)];
+    const after = projected[Math.min(projected.length - 1, next)];
+    const dx = after[0] - before[0];
+    const dy = after[1] - before[1];
+    const length = Math.hypot(dx, dy);
+    if (!length) return line[index];
+
+    const [longitude, latitude] = projectStatePlaneToLngLat(
+      x - (dy / length) * offsetFeet,
+      y + (dx / length) * offsetFeet
+    );
+    return [longitude, latitude];
+  });
+}
+
+function ditherRoute(record, offsetFeet) {
+  const lines = normalizeRouteLines(routeCoordinates(record));
+  if (!lines.length) return record;
+  try {
+    return {
+      ...record,
+      geometry: {
+        type: 'MultiLineString',
+        coordinates: lines.map((line) => offsetRouteLine(line, offsetFeet))
+      }
+    };
+  } catch {
+    // Keep the original route drawable if coordinate projection is unavailable.
+    return record;
+  }
+}
+
+export async function requestUrl(base, fields, where) {
   const query = `SELECT ${fields.map((field) => `\`${field}\``).join(', ')} WHERE ${where} LIMIT 50000`;
   const url = new URL(base);
   url.searchParams.set('$query', query);
@@ -115,6 +189,7 @@ export function createDataService() {
   // The maximum viewport width is shared with the fetch button's map-view validation.
   CONFIG.streetSignsMaxWidthFeet = 1500;
   ensureHistoricalSignControls();
+  const routeDithers = new Map();
 
   async function loadNetwork() {
     const routeFields = [
@@ -126,10 +201,18 @@ export function createDataService() {
       'route_description', 'route_color', 'stop_id', 'stop_name', 'direction_id', 'latitude',
       'longitude', 'georeference'
     ];
-    return Promise.allSettled([
+    const results = await Promise.allSettled([
       fetchJson(requestUrl(CONFIG.routesUrl, routeFields, 'caseless_one_of(`in_effect`, "true") AND `trip_type` IN ("1","14")')),
       fetchJson(requestUrl(CONFIG.stopsUrl, stopFields, 'caseless_one_of(`in_effect`, "true")'))
     ]);
+    if (results[0].status === 'fulfilled') {
+      results[0].value = results[0].value.map((record) => {
+        const name = String(record.route_short_name || record.route_id || 'Bus').trim();
+        if (!routeDithers.has(name)) routeDithers.set(name, Math.random() * 20 - 10);
+        return ditherRoute(record, routeDithers.get(name));
+      });
+    }
+    return results;
   }
 
   async function loadAceRoutes() {
