@@ -21,6 +21,8 @@ style.textContent = `
   .basemap-control label { color: #d7dce2; font-size: 11px; font-weight: 700; }
   .basemap-control select, .basemap-control input { width: 100%; min-height: 34px; padding: 0 9px; border: 1px solid #363e48; color: #e6e9ed; background: #0e1217; }
   .basemap-control p { margin: 0; color: #929ba6; font-size: 10px; line-height: 1.5; }
+  /* Leaflet's OSM tiles are raster images; grayscale them without changing map overlays. */
+  .leaflet-tile { filter: grayscale(100%); }
 `;
 document.head.append(style);
 
