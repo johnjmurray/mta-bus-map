@@ -92,7 +92,7 @@ function ditherRoute(record, offsetFeet) {
   }
 }
 
-export async function requestUrl(base, fields, where) {
+export function requestUrl(base, fields, where) {
   const query = `SELECT ${fields.map((field) => `\`${field}\``).join(', ')} WHERE ${where} LIMIT 50000`;
   const url = new URL(base);
   url.searchParams.set('$query', query);
