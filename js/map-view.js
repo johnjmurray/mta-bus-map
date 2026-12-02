@@ -173,7 +173,7 @@ export function createMapView(state, onRouteSelectionChange) {
       L.rectangle([
         [stop.latlng[0] - 0.000025, stop.latlng[1] - 0.000050],
         [stop.latlng[0] + 0.000025, stop.latlng[1] + 0.000050]
-      ], { color: '#25364a', weight: 1.5, fillColor: '#add8e6', fill: true, fillOpacity: 0.5, opacity: 0.95 })
+      ], { color: '#0000ff', weight: 1.5, fillColor: '#add8e6', fill: true, fillOpacity: 0.5, opacity: 0.95 })
         .bindTooltip(details, { direction: 'top', opacity: 0.96 })
         .bindPopup(details)
         .addTo(layers.stops);

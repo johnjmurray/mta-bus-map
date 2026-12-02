@@ -131,6 +131,42 @@ async function loadVehicles() {
 async function handleRouteSelection() { view.applyFilters({ fitMap: true }); await loadVehicles(); }
 view = createMapView(state, handleRouteSelection);
 
+function placeFetchSignsButton() {
+  const mapPanel = document.querySelector('.map-panel');
+  if (!mapPanel || !els.fetchSigns) return;
+
+  // Keep the historical-sign checkbox and status inside the sidebar, but put the action
+  // button over the map where it remains available while the controls drawer is closed.
+  const style = document.createElement('style');
+  style.textContent = `
+    #fetch-signs.map-fetch-signs {
+      position: absolute;
+      z-index: 800;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: calc(100% - 32px);
+      min-height: 42px;
+      padding: 0 18px;
+      border: 1px solid #80622d;
+      color: #fff0cf;
+      background: rgba(59, 48, 32, 0.75);
+      opacity: 0.75;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+    }
+    #fetch-signs.map-fetch-signs:hover:not(:disabled) { opacity: 0.9; }
+    #fetch-signs.map-fetch-signs:disabled { cursor: not-allowed; }
+  `;
+  document.head.append(style);
+  els.fetchSigns.classList.add('map-fetch-signs');
+  mapPanel.insertBefore(els.fetchSigns, mapPanel.querySelector('#sign-sidebar'));
+}
+placeFetchSignsButton();
+
 function updateStreetSignControl() {
   const width = view.viewportWidthFeet();
   const tooWide = width > CONFIG.streetSignsMaxWidthFeet;
