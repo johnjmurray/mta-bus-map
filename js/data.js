@@ -279,15 +279,18 @@ export function createDataService() {
     }
 
     const uniqueRows = [...new Map(allRows.map((row) => [JSON.stringify(row), row])).values()];
-    return uniqueRows.map((row) => {
-      const x = row.sign_x_coord == null || String(row.sign_x_coord).trim() === '' ? NaN : Number(row.sign_x_coord);
-      const y = row.sign_y_coord == null || String(row.sign_y_coord).trim() === '' ? NaN : Number(row.sign_y_coord);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return { ...row, latitude: null, longitude: null };
+    const signs = uniqueRows.map((row) => {
+      const sign = String(row.sign_code ?? '').trim().toUpperCase() === 'SI-584G'
+        ? { ...row, sign_description: row.sign_notes }
+        : row;
+      const x = sign.sign_x_coord == null || String(sign.sign_x_coord).trim() === '' ? NaN : Number(sign.sign_x_coord);
+      const y = sign.sign_y_coord == null || String(sign.sign_y_coord).trim() === '' ? NaN : Number(sign.sign_y_coord);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return { ...sign, latitude: null, longitude: null };
 
       // State Plane coordinates use US survey feet, so cardinal offsets and dither can be applied directly.
       let correctedX = x;
       let correctedY = y;
-      const side = String(row.side_of_street ?? '').trim().toUpperCase();
+      const side = String(sign.side_of_street ?? '').trim().toUpperCase();
       if (side.startsWith('N')) correctedY += 9;
       else if (side.startsWith('S')) correctedY -= 9;
       else if (side.startsWith('E')) correctedX += 9;
@@ -298,10 +301,17 @@ export function createDataService() {
       const [longitude, latitude] = projectStatePlaneToLngLat(correctedX, correctedY);
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
         latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
-        return { ...row, latitude: null, longitude: null };
+        return { ...sign, latitude: null, longitude: null };
       }
-      return { ...row, latitude, longitude };
+      return { ...sign, latitude, longitude };
     });
+
+    // Keep records with missing or non-numeric distances at the end; otherwise sort by distance ascending.
+    const distance = (sign) => {
+      const value = Number(sign.distance_from_intersection);
+      return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
+    };
+    return signs.sort((a, b) => distance(a) - distance(b));
   }
 
   return { loadNetwork, loadAceRoutes, loadVehicles, loadStreetSigns };
