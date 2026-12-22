@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NYC Street & Transit Explorer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    *{box-sizing:border-box}html,body{height:100%;margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;color:#172033}
+    #map{height:100%;width:100%;background:#e8edf2}.panel{position:absolute;z-index:1000;top:14px;left:14px;width:min(340px,calc(100vw - 28px));max-height:calc(100vh - 28px);overflow:auto;background:#fff;border:1px solid #dbe1e8;border-radius:14px;box-shadow:0 8px 30px #18243a26;padding:16px}
+    h1{font-size:18px;margin:0 0 4px}.sub{color:#64748b;font-size:12px;margin:0 0 14px}.layer{display:flex;align-items:center;gap:9px;padding:8px 0;border-top:1px solid #eef1f5}.layer input{width:16px;height:16px}.swatch{width:10px;height:10px;border-radius:50%;flex:none}.layer label{flex:1;cursor:pointer}.count{font-size:11px;color:#64748b;font-variant-numeric:tabular-nums}.status{font-size:12px;color:#64748b;margin-top:12px;padding-top:10px;border-top:1px solid #eef1f5}.legend{font-size:11px;color:#64748b;margin-top:8px}.detail{margin-top:10px;font-size:12px;overflow-wrap:anywhere}.detail b{display:block;margin-bottom:4px}.refresh{border:0;border-radius:8px;background:#172033;color:white;padding:8px 11px;cursor:pointer;margin-top:10px}.leaflet-popup-content{max-width:260px;overflow-wrap:anywhere}
+    @media(max-width:600px){.panel{top:8px;left:8px;padding:12px;width:calc(100vw - 16px);max-height:45vh}h1{font-size:16px}.layer{padding:5px 0}}
+  </style>
+</head>
+<body>
+<div id="map"></div>
+<aside class="panel">
+  <h1>NYC Street & Transit Explorer</h1>
+  <p class="sub">Explore NYC DOT street infrastructure and MTA bus service. Pan or zoom to load the visible area.</p>
+  <div id="layers"></div>
+  <button class="refresh" id="refresh">Refresh visible area</button>
+  <div class="status" id="status">Starting map…</div>
+  <div class="legend">Data from NYC Open Data / MTA. Features are loaded from public Socrata GeoJSON endpoints.</div>
+  <div class="detail" id="detail"></div>
+</aside>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(() => {
+ const map=L.map('map').setView([40.725,-73.94],11);
+ L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{attribution:'&copy; OpenStreetMap contributors &copy; CARTO',maxZoom:19}).addTo(map);
+ const defs=[
+  {id:'signs',name:'Parking regulation signs',dataset:'nfid-uabd',color:'#d97706',on:false,limit:2500},
+  {id:'lanes',name:'Bus lanes',dataset:'ycrg-ses3',color:'#dc2626',on:true,limit:1500},
+  {id:'resurfacing',name:'Street resurfacing',dataset:'ffaf-8mrv',color:'#8b5cf6',on:false,limit:1500},
+  {id:'bikes',name:'Bike lanes',dataset:'mzxg-pwib',color:'#059669',on:true,limit:2000},
+  {id:'routes',name:'MTA bus routes',dataset:'h2wf-afav',color:'#2563eb',on:true,limit:1500},
+  {id:'stops',name:'MTA bus stops',dataset:'ai5j-txmn',color:'#0f766e',on:false,limit:3000}
+ ];
+ const layers=new Map(),counts=new Map(),controllers=new Map();let timer;
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function status(s){document.getElementById('status').textContent=s}
+ function popup(feature,layer){const p=feature.properties||{};const rows=Object.entries(p).filter(([k,v])=>v!==null&&v!==''&&typeof v!=='object').slice(0,9);layer.bindPopup('<b>'+esc(feature.geometry?.type||'Map feature')+'</b><br>'+rows.map(([k,v)=>'<b>'+esc(k)+'</b>: '+esc(String(v).slice(0,180))).join('<br>'))}
+ function style(d){return {color:d.color,weight:d.id==='routes'||d.id==='bikes'||d.id==='lanes'?3:2,opacity:.82,fillColor:d.color,fillOpacity:.18}}
+ function renderControls(){const root=document.getElementById('layers');defs.forEach(d=>{const row=document.createElement('div');row.className='layer';row.innerHTML='<input type="checkbox" id="toggle-'+d.id+'" '+(d.on?'checked':'')+'><span class="swatch" style="background:'+d.color+'"></span><label for="toggle-'+d.id+'">'+esc(d.name)+'</label><span class="count" id="count-'+d.id+'">—</span>';root.appendChild(row);row.querySelector('input').addEventListener('change',e=>{d.on=e.target.checked;if(d.on){if(layers.has(d.id))layers.get(d.id).addTo(map);else load(d)}else if(layers.has(d.id))map.removeLayer(layers.get(d.id));updateCounts()})})}
+ function updateCounts(){defs.forEach(d=>{const n=counts.get(d.id);document.getElementById('count-'+d.id).textContent=n===undefined?'—':n.toLocaleString()})}
+ async function load(d){if(!d.on)return;const old=controllers.get(d.id);if(old)old.abort();const ctl=new AbortController();controllers.set(d.id,ctl);
+  const b=map.getBounds(),south=b.getSouth(),west=b.getWest(),north=b.getNorth(),east=b.getEast();
+  const base='https://data.cityofnewyork.us/resource/'+d.dataset+'.geojson';
+  const url=base+'?$limit='+d.limit+'&$where='+encodeURIComponent('within_box(the_geom,'+[south,west,north,east].join(',')+')');
+  try{const r=await fetch(url,{signal:ctl.signal});if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();if(ctl.signal.aborted)return;
+   const layer=L.geoJSON(data,{style:()=>style(d),pointToLayer:(f,ll)=>L.circleMarker(ll,{radius:d.id==='stops'?3:5,color:d.color,weight:1,fillColor:d.color,fillOpacity:.8}),onEachFeature:popup});
+   if(layers.has(d.id))map.removeLayer(layers.get(d.id));layers.set(d.id,layer);layer.addTo(map);counts.set(d.id,data.features?.length||0);updateCounts();
+  }catch(e){if(e.name!=='AbortError'){console.warn(d.name,e);status(d.name+': '+e.message+'. Try zooming in or refresh.')}}}
+ async function refresh(){clearTimeout(timer);timer=setTimeout(async()=>{status('Loading visible map data…');const active=defs.filter(d=>d.on);await Promise.all(active.map(load));status('Updated '+new Date().toLocaleTimeString()+' · '+active.length+' active layers');},250)}
+ renderControls();document.getElementById('refresh').addEventListener('click',refresh);map.on('moveend',refresh);refresh();
+})();
+</script>
+</body></html>
